@@ -16,6 +16,7 @@ from app.ui.widgets.actions import filter_actions
 from app.ui.widgets import widget_components
 import app.helpers.miscellaneous as misc_helpers
 from app.helpers import browse_folders
+from app.helpers import processed_videos
 from app.ui.widgets import ui_workers
 from app.ui.widgets import sortable_widgets
 
@@ -378,6 +379,11 @@ def add_media_thumbnail_button(
         # sorting enabled, so the item is placed using this data on addItem().
         _apply_target_media_item_data(list_item, button, kwargs.get("metadata"))
         button.apply_quality_badge(kwargs.get("metadata"))
+        button.set_processed_badge(
+            is_target_video_processed(main_window, button.media_path)
+            if button.file_type == "video" and not button.is_webcam
+            else False
+        )
 
     listWidget.addItem(list_item)
     button.list_item = list_item
@@ -596,6 +602,88 @@ def clear_stop_loading_target_media(main_window: "MainWindow", clear_list: bool 
         main_window.video_loader_worker = None
         if clear_list:
             main_window.targetVideosList.clear()
+
+
+def get_processed_videos_file(main_window: "MainWindow") -> Path | None:
+    root = getattr(main_window, "project_root_path", None)
+    if not isinstance(root, (str, Path)) or not str(root):
+        return None
+    return processed_videos.get_processed_videos_path(root)
+
+
+def get_processed_videos_map(main_window: "MainWindow") -> Dict[str, dict]:
+    """Return the persisted processed-videos map, cached by file mtime."""
+    file_path = get_processed_videos_file(main_window)
+    if file_path is None:
+        return {}
+    try:
+        mtime_ns = os.stat(file_path).st_mtime_ns
+    except OSError:
+        mtime_ns = None
+    cached_key = (str(file_path), mtime_ns)
+    if getattr(main_window, "_processed_videos_cache_key", None) == cached_key:
+        cached = getattr(main_window, "_processed_videos_cache", None)
+        if isinstance(cached, dict):
+            return cached
+    entries = processed_videos.load_processed_videos(file_path)
+    main_window._processed_videos_cache_key = cached_key
+    main_window._processed_videos_cache = entries
+    return entries
+
+
+def is_target_video_processed(main_window: "MainWindow", media_path: str | None) -> bool:
+    if not media_path:
+        return False
+    entries = get_processed_videos_map(main_window)
+    file_path = get_processed_videos_file(main_window) or ""
+    return processed_videos.is_video_processed(file_path, media_path, entries=entries)
+
+
+def _sync_target_video_processed_cards(
+    main_window: "MainWindow", media_path: str | None, is_processed: bool
+) -> None:
+    target_key = processed_videos.canonical_video_key(media_path)
+    if not target_key:
+        return
+    for card in (getattr(main_window, "target_videos", None) or {}).values():
+        if (
+            getattr(card, "file_type", None) == "video"
+            and not getattr(card, "is_webcam", False)
+            and processed_videos.canonical_video_key(getattr(card, "media_path", None))
+            == target_key
+        ):
+            if hasattr(card, "set_processed_badge"):
+                card.set_processed_badge(is_processed)
+
+
+def mark_target_video_processed(
+    main_window: "MainWindow",
+    media_path: str | None,
+    output_path: str | None = None,
+) -> bool:
+    file_path = get_processed_videos_file(main_window)
+    if file_path is None or not media_path:
+        return False
+    saved = processed_videos.mark_video_processed(
+        file_path, media_path, output_path=output_path
+    )
+    if saved:
+        main_window._processed_videos_cache_key = None
+        _sync_target_video_processed_cards(main_window, media_path, True)
+    return saved
+
+
+def unmark_target_video_processed(
+    main_window: "MainWindow", media_path: str | None
+) -> bool:
+    file_path = get_processed_videos_file(main_window)
+    if file_path is None or not media_path:
+        return False
+    saved = processed_videos.unmark_video_processed(file_path, media_path)
+    if saved:
+        main_window._processed_videos_cache_key = None
+        _sync_target_video_processed_cards(main_window, media_path, False)
+    return saved
 
 
 def _browse_folders_file(main_window: "MainWindow") -> Path | None:

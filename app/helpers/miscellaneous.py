@@ -811,9 +811,15 @@ def resolve_media_quality_label(
     media_path: Optional[str] = None,
     file_type: Optional[str] = None,
 ) -> Optional[str]:
-    """Classify HD/SD from existing metadata, or a cheap probe if height is unknown."""
+    """Classify HD/SD for target videos from metadata or a cheap probe.
+
+    Returns None for non-video media (images, webcams) because HD/SD
+    badges are video-only.
+    """
+    if file_type is not None and file_type != "video":
+        return None
     height = media_height_from_metadata(metadata)
-    if height is None and media_path and file_type:
+    if height is None and media_path and file_type == "video":
         try:
             height = media_height_from_metadata(
                 probe_media_metadata(media_path, file_type)

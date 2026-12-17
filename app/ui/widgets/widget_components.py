@@ -251,6 +251,14 @@ class TargetMediaCardButton(CardButton):
         )
         self.quality_badge.raise_()
 
+        self.processed_badge = QtWidgets.QLabel(self)
+        self.processed_badge.setVisible(False)
+        self.processed_badge.setAttribute(
+            QtCore.Qt.WidgetAttribute.WA_TransparentForMouseEvents, True
+        )
+        self.processed_badge.raise_()
+        self._is_processed = False
+
         self.clicked.connect(self.load_media)
 
         # Set the context menu policy to trigger the custom context menu on right-click
@@ -262,17 +270,39 @@ class TargetMediaCardButton(CardButton):
         self._thumbnail_pixmap = pixmap
         self._update_thumbnail_pixmap()
 
+    PROCESSED_BADGE_TEXT = "Swp"
+    _BADGE_FONT_SIZE_PT = 6
+    _BADGE_BORDER_RADIUS_PX = 2
+    _BADGE_PADDING = "0 2px"
+    _BADGE_MARGIN = 3
+
+    def _is_video_card(self) -> bool:
+        return self.file_type == "video" and not self.is_webcam
+
+    def _build_badge_stylesheet(self, background_color: str) -> str:
+        return (
+            "QLabel {"
+            f" background-color: {background_color}; color: white;"
+            f" border-radius: {self._BADGE_BORDER_RADIUS_PX}px;"
+            f" padding: {self._BADGE_PADDING};"
+            f" font-weight: bold; font-size: {self._BADGE_FONT_SIZE_PT}pt;"
+            " }"
+        )
+
     def resizeEvent(self, event: QtGui.QResizeEvent) -> None:
         super().resizeEvent(event)
         self._update_thumbnail_pixmap()
+        self._position_badges()
 
     def _update_thumbnail_pixmap(self) -> None:
         if self._thumbnail_pixmap.isNull():
             self.thumbnail_label.clear()
+            self._position_badges()
             return
 
         target_size = self.thumbnail_label.contentsRect().size()
         if not target_size.isValid():
+            self._position_badges()
             return
 
         scaled_pixmap = self._thumbnail_pixmap.scaled(
@@ -281,14 +311,17 @@ class TargetMediaCardButton(CardButton):
             QtCore.Qt.TransformationMode.SmoothTransformation,
         )
         self.thumbnail_label.setPixmap(scaled_pixmap)
-        self._position_quality_badge()
+        self._position_badges()
 
     def apply_quality_badge(self, metadata=None) -> None:
-        """Show a small HD/SD badge when the media height is known."""
+        """Show a compact HD/SD badge on target video cards when height is known."""
+        if not self._is_video_card():
+            self.set_quality_badge(None)
+            return
         try:
             label = misc_helpers.resolve_media_quality_label(
                 metadata=metadata,
-                media_path=None if self.is_webcam else self.media_path,
+                media_path=self.media_path,
                 file_type=self.file_type,
             )
         except Exception:
@@ -296,6 +329,10 @@ class TargetMediaCardButton(CardButton):
         self.set_quality_badge(label)
 
     def set_quality_badge(self, label) -> None:
+        if not self._is_video_card():
+            self.quality_badge.clear()
+            self.quality_badge.setVisible(False)
+            return
         if label == misc_helpers.QUALITY_LABEL_HD:
             color = "#2e7d32"
         elif label == misc_helpers.QUALITY_LABEL_SD:
@@ -305,24 +342,37 @@ class TargetMediaCardButton(CardButton):
             self.quality_badge.setVisible(False)
             return
         self.quality_badge.setText(label)
-        self.quality_badge.setStyleSheet(
-            "QLabel {"
-            f" background-color: {color}; color: white;"
-            " border-radius: 3px; padding: 0 3px;"
-            " font-weight: bold; font-size: 8pt;"
-            " }"
-        )
+        self.quality_badge.setStyleSheet(self._build_badge_stylesheet(color))
         self.quality_badge.adjustSize()
         self.quality_badge.setVisible(True)
         self.quality_badge.raise_()
-        self._position_quality_badge()
+        self._position_badges()
+
+    def set_processed_badge(self, is_processed: bool) -> None:
+        """Show a compact 'Swp' badge on processed target video cards only."""
+        show_badge = bool(is_processed) and self._is_video_card()
+        self._is_processed = show_badge
+        if not show_badge:
+            self.processed_badge.clear()
+            self.processed_badge.setVisible(False)
+            return
+        self.processed_badge.setText(self.PROCESSED_BADGE_TEXT)
+        self.processed_badge.setStyleSheet(self._build_badge_stylesheet("#1565c0"))
+        self.processed_badge.adjustSize()
+        self.processed_badge.setVisible(True)
+        self.processed_badge.raise_()
+        self._position_badges()
+
+    def _position_badges(self) -> None:
+        margin = self._BADGE_MARGIN
+        if not self.processed_badge.isHidden():
+            self.processed_badge.move(margin, margin)
+        if not self.quality_badge.isHidden():
+            x = max(margin, self.width() - self.quality_badge.width() - margin)
+            self.quality_badge.move(x, margin)
 
     def _position_quality_badge(self) -> None:
-        if not self.quality_badge.isVisible():
-            return
-        margin = 4
-        x = max(margin, self.width() - self.quality_badge.width() - margin)
-        self.quality_badge.move(x, margin)
+        self._position_badges()
 
     def reset_media_state(self):
         main_window = self.main_window
@@ -729,6 +779,32 @@ class TargetMediaCardButton(CardButton):
         self.open_path_action = QtGui.QAction("Open file location", self)
         self.open_path_action.triggered.connect(self.open_target_path_by_explorer)
         self.popMenu.addAction(self.open_path_action)
+
+        self.toggle_processed_action = None
+        if self._is_video_card():
+            if self._is_processed:
+                self.toggle_processed_action = QtGui.QAction(
+                    "Clear 'Swp' status", self
+                )
+                self.toggle_processed_action.triggered.connect(
+                    partial(
+                        list_view_actions.unmark_target_video_processed,
+                        self.main_window,
+                        self.media_path,
+                    )
+                )
+            else:
+                self.toggle_processed_action = QtGui.QAction(
+                    "Mark as 'Swp' (processed)", self
+                )
+                self.toggle_processed_action.triggered.connect(
+                    partial(
+                        list_view_actions.mark_target_video_processed,
+                        self.main_window,
+                        self.media_path,
+                    )
+                )
+            self.popMenu.addAction(self.toggle_processed_action)
         self.popMenu.addSeparator()
 
         self.clear_all_media_action = QtGui.QAction("Clear All Media", self)
@@ -769,6 +845,7 @@ class TargetMediaCardButton(CardButton):
                 "remove_action",
                 "delete_action",
                 "open_path_action",
+                "toggle_processed_action",
                 "clear_all_media_action",
                 "delete_all_files_action",
             )

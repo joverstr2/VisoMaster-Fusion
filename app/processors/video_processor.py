@@ -2273,6 +2273,35 @@ class VideoProcessor(QObject):
         finally:
             shutil.rmtree(temp_audio_dir, ignore_errors=True)
 
+    def _mark_target_video_processed_if_clean(
+        self, final_file_path: str, *, is_incomplete: bool = False
+    ) -> bool:
+        """Persist processed status and refresh the target card after a clean video export."""
+        file_type = getattr(self, "file_type", None)
+        media_path = getattr(self, "media_path", None)
+        main_window = getattr(self, "main_window", None)
+        if is_incomplete or file_type != "video" or not media_path or main_window is None:
+            return False
+        if not final_file_path:
+            return False
+        try:
+            if (
+                not os.path.isfile(final_file_path)
+                or os.path.getsize(final_file_path) <= 0
+            ):
+                return False
+        except OSError:
+            return False
+        try:
+            from app.ui.widgets.actions import list_view_actions
+
+            return list_view_actions.mark_target_video_processed(
+                main_window, media_path, output_path=final_file_path
+            )
+        except Exception as exc:
+            print(f"[WARN] Failed to record processed video status: {exc}")
+            return False
+
     def _auto_save_workspace_for_output(self, final_file_path: str) -> None:
         if not final_file_path:
             return
@@ -2329,6 +2358,8 @@ class VideoProcessor(QObject):
         print("[INFO] Finalizing default-style recording...")
         temp_audio_dir: str | None = None
         final_file_path = ""
+        recording_saved = False
+        is_incomplete_output = False
 
         # Check if processing stopped due to error limit
         if self.stopped_by_error_limit:
@@ -2511,7 +2542,10 @@ class VideoProcessor(QObject):
                     int(self.read_error_skip_count) > 0
                     or int(self.consecutive_read_errors) > 0
                 )
-                if self.stopped_by_error_limit and has_real_read_errors:
+                is_incomplete_output = bool(
+                    self.stopped_by_error_limit and has_real_read_errors
+                )
+                if is_incomplete_output:
                     path_obj = Path(final_file_path)
                     final_file_path = str(
                         path_obj.parent / f"{path_obj.stem}_incomplete{path_obj.suffix}"
@@ -2630,6 +2664,7 @@ class VideoProcessor(QObject):
                         ]
 
                     subprocess.run(args, check=True)
+                    recording_saved = True
                     final_output_duration = self._probe_video_duration(final_file_path)
                     if final_output_duration is not None:
                         print(
@@ -2655,6 +2690,7 @@ class VideoProcessor(QObject):
                         if FFmpegPostProcessor.write_video_only_output(
                             source_video=self.temp_file, output_video=final_file_path
                         ):
+                            recording_saved = True
                             print(
                                 f"[INFO] --- Video-only fallback succeeded: {final_file_path} ---"
                             )
@@ -2698,6 +2734,10 @@ class VideoProcessor(QObject):
             self._log_processing_summary(processing_time_sec, num_frames_processed)
 
             self._auto_save_workspace_for_output(final_file_path)
+            if recording_saved:
+                VideoProcessor._mark_target_video_processed_if_clean(
+                    self, final_file_path, is_incomplete=is_incomplete_output
+                )
 
             # 8b. Reopen media capture AFTER FFmpeg audio merge.
             if self.file_type == "video" and self.media_path:
@@ -3252,7 +3292,10 @@ class VideoProcessor(QObject):
         has_real_read_errors = (
             int(self.read_error_skip_count) > 0 or int(self.consecutive_read_errors) > 0
         )
-        if self.stopped_by_error_limit and has_real_read_errors:
+        is_incomplete_output = bool(
+            self.stopped_by_error_limit and has_real_read_errors
+        )
+        if is_incomplete_output:
             path_obj = Path(final_file_path)
             final_file_path = str(
                 path_obj.parent / f"{path_obj.stem}_incomplete{path_obj.suffix}"
@@ -3374,6 +3417,9 @@ class VideoProcessor(QObject):
 
             if concatenation_successful:
                 self._auto_save_workspace_for_output(final_file_path)
+                VideoProcessor._mark_target_video_processed_if_clean(
+                    self, final_file_path, is_incomplete=is_incomplete_output
+                )
                 common_widget_actions.create_and_show_toast_message(
                     self.main_window,
                     "Video Saved",

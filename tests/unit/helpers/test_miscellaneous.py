@@ -381,3 +381,24 @@ def test_resolve_media_quality_label_uses_metadata_before_probe(tmp_path):
         )
         is None
     )
+
+
+def test_resolve_media_quality_label_video_only():
+    assert (
+        resolve_media_quality_label(
+            metadata=MediaMetadata(width=1920, height=1080), file_type="image"
+        )
+        is None
+    )
+    assert (
+        resolve_media_quality_label(
+            metadata={"height": 720}, file_type="webcam"
+        )
+        is None
+    )
+    assert (
+        resolve_media_quality_label(
+            metadata=MediaMetadata(width=1920, height=1080), file_type="video"
+        )
+        == "HD"
+    )

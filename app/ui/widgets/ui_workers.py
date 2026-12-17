@@ -192,10 +192,11 @@ class TargetMediaLoaderWorker(qtc.QThread):
             else:
                 q_image, metadata = thumbnail_result, None
 
-            # Height is needed for the HD/SD badge even when full list metadata
-            # is turned off. probe_media_metadata is a cheap header / CAP_PROP
-            # read and does not decode frames.
-            if metadata is None and q_image:
+            # Height is needed for the HD/SD badge on videos even when full list
+            # metadata is turned off. probe_media_metadata is a cheap header /
+            # CAP_PROP read and does not decode frames. Skip images since badges
+            # are video-only.
+            if metadata is None and q_image and file_type == "video":
                 try:
                     metadata = misc_helpers.probe_media_metadata(
                         media_file_path, file_type
