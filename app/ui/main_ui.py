@@ -20,6 +20,7 @@ from app.ui.widgets.actions import list_view_actions
 from app.ui.widgets.actions import graphics_view_actions
 from app.ui.widgets.actions import job_manager_actions
 from app.ui.widgets.actions import preset_actions
+from app.ui.widgets.actions import scene_preset_actions
 from app.ui.widgets.actions import locked_face_actions
 from app.ui.widgets.advanced_embedding_editor import EmbeddingGUI
 import app.ui.widgets.actions.control_actions as control_actions
@@ -592,6 +593,7 @@ class MainWindow(QtWidgets.QMainWindow, Ui_MainWindow):
         # Initialize presets list and buttons
         preset_actions.refresh_presets_list(self)
         preset_actions.setup_preset_list_context_menu(self)
+        scene_preset_actions.setup_scene_preset_buttons(self)
         self.applyPresetButton.clicked.connect(
             partial(preset_actions.apply_selected_preset, self)
         )
