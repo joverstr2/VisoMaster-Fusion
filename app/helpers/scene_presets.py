@@ -178,8 +178,38 @@ def builtin_scene_defaults(
     return result
 
 
-def _write_buttons(file_path: Path | str, saved: Mapping[str, Mapping[str, Any]]) -> bool:
-    payload = {
+def _read_file(file_path: Path | str) -> Dict[str, Any]:
+    try:
+        with open(file_path, "r", encoding="utf-8") as handle:
+            data = json.load(handle)
+    except (OSError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def _read_section(data: Mapping[str, Any], section: str) -> Dict[str, Dict[str, Any]]:
+    entries = data.get(section) if isinstance(data, dict) else None
+    if not isinstance(entries, dict):
+        return {}
+    result: Dict[str, Dict[str, Any]] = {}
+    for scene_id, entry in entries.items():
+        if scene_id not in SCENE_IDS or not isinstance(entry, dict):
+            continue
+        params = entry.get("parameters", entry)
+        if isinstance(params, dict):
+            result[scene_id] = dict(params)
+    return result
+
+
+def _write_buttons(
+    file_path: Path | str,
+    saved: Mapping[str, Mapping[str, Any]],
+    my_defaults: Optional[Mapping[str, Mapping[str, Any]]] = None,
+) -> bool:
+    # Keep the personal "my default" snapshots unless new ones are given.
+    if my_defaults is None:
+        my_defaults = load_scene_my_defaults(file_path)
+    payload: Dict[str, Any] = {
         "version": SCENE_BUTTONS_FORMAT_VERSION,
         "buttons": {
             sid: {"label": SCENE_LABELS[sid], "parameters": dict(saved[sid])}
@@ -187,6 +217,12 @@ def _write_buttons(file_path: Path | str, saved: Mapping[str, Mapping[str, Any]]
             if sid in saved
         },
     }
+    if my_defaults:
+        payload["my_defaults"] = {
+            sid: {"label": SCENE_LABELS[sid], "parameters": dict(my_defaults[sid])}
+            for sid in SCENE_IDS
+            if sid in my_defaults
+        }
     target = Path(file_path)
     try:
         target.parent.mkdir(parents=True, exist_ok=True)
@@ -243,13 +279,61 @@ def save_scene_button(
     return _write_buttons(file_path, saved)
 
 
+def load_scene_my_defaults(file_path: Path | str) -> Dict[str, Dict[str, Any]]:
+    """Load personal "my default" snapshots {scene_id: parameters}; never raises."""
+    return _read_section(_read_file(file_path), "my_defaults")
+
+
+def has_scene_my_default(file_path: Path | str, scene_id: str) -> bool:
+    return scene_id in load_scene_my_defaults(file_path)
+
+
+def _clean(parameters: Mapping[str, Any]) -> Dict[str, Any]:
+    cleaned = dict(parameters)
+    cleaned.pop("InputFolder", None)
+    cleaned.pop("OutputFolder", None)
+    return cleaned
+
+
+def set_scene_my_default(
+    file_path: Path | str, scene_id: str, parameters: Mapping[str, Any]
+) -> bool:
+    """Store parameters as the button's personal default ("Set as my default")."""
+    if scene_id not in SCENE_IDS:
+        return False
+    my_defaults = load_scene_my_defaults(file_path)
+    my_defaults[scene_id] = _clean(parameters)
+    return _write_buttons(file_path, load_saved_scene_buttons(file_path), my_defaults)
+
+
 def reset_scene_button(file_path: Path | str, scene_id: str) -> bool:
-    """Forget a button's saved tweaks so it uses its built-in defaults again."""
+    """Reset a button: back to its personal default if one was set, else built-in.
+
+    With a personal default, the button's settings become that default. Without
+    one, the saved tweaks are forgotten so the built-in defaults are used.
+    """
+    if scene_id not in SCENE_IDS:
+        return False
     saved = load_saved_scene_buttons(file_path)
+    my_defaults = load_scene_my_defaults(file_path)
+    if scene_id in my_defaults:
+        saved[scene_id] = _clean(my_defaults[scene_id])
+        return _write_buttons(file_path, saved, my_defaults)
     if scene_id not in saved:
         return True
     saved.pop(scene_id, None)
-    return _write_buttons(file_path, saved)
+    return _write_buttons(file_path, saved, my_defaults)
+
+
+def restore_scene_builtin_defaults(file_path: Path | str, scene_id: str) -> bool:
+    """Forget a button's saved tweaks and its personal default (built-in again)."""
+    if scene_id not in SCENE_IDS:
+        return False
+    saved = load_saved_scene_buttons(file_path)
+    my_defaults = load_scene_my_defaults(file_path)
+    saved.pop(scene_id, None)
+    my_defaults.pop(scene_id, None)
+    return _write_buttons(file_path, saved, my_defaults)
 
 
 def resolve_scene_parameters(
@@ -257,10 +341,16 @@ def resolve_scene_parameters(
     scene_id: str,
     base_defaults: Optional[Mapping[str, Any]] = None,
 ) -> Dict[str, Any]:
-    """Return the button's saved snapshot, or its built-in defaults."""
+    """Return the button's current settings.
+
+    Order: saved snapshot, else personal "my default", else built-in defaults.
+    """
     saved = load_saved_scene_buttons(file_path)
     if scene_id in saved:
         return copy.deepcopy(saved[scene_id])
+    my_defaults = load_scene_my_defaults(file_path)
+    if scene_id in my_defaults:
+        return copy.deepcopy(my_defaults[scene_id])
     return builtin_scene_defaults(base_defaults).get(scene_id, {})
 
 
